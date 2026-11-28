@@ -72,3 +72,67 @@ echo -e "\n"
 echo "=== Тест 14: Финальный осмотр остатков на складе (GET /buns) ==="
 curl -s -X GET "http://localhost:8080/buns"
 echo -e "\n"
+
+echo "=== Тест 15: Попытка добавить булочку БЕЗ adminId (Ожидается ошибка 400) ==="
+curl -s -X POST "http://localhost:8080/buns" \
+  -H "Content-Type: application/json" \
+  -d '{"price": 90}'
+echo -e "\n"
+
+echo "=== Тест 16: Попытка самоназначить статус admin при регистрации (Ожидается ошибка 400) ==="
+curl -s -X POST "http://localhost:8080/buyers" \
+  -H "Content-Type: application/json" \
+  -d '{"status": "admin", "wallet": 1000}'
+echo -e "\n"
+
+echo "=== Тест 17: Попытка создать покупателя с несуществующим статусом (Ожидается ошибка 400) ==="
+curl -s -X POST "http://localhost:8080/buyers?adminId=3" \
+  -H "Content-Type: application/json" \
+  -d '{"status": "super_hacker", "wallet": 1000}'
+echo -e "\n"
+
+echo "=== Тест 18: Обычный клиент (ID=1) пытается сам себе поставить статус VIP (Ожидается ошибка 400) ==="
+curl -s -X PUT "http://localhost:8080/buyers/1" \
+  -H "Content-Type: application/json" \
+  -d '{"status": "VIP", "wallet": 370}'
+echo -e "\n"
+
+echo "=== Тест 19: Админ (ID=3) создает нового VIP-покупателя с балансом 1000 руб. (Успешно, 201) ==="
+curl -s -X POST "http://localhost:8080/buyers?adminId=3" \
+  -H "Content-Type: application/json" \
+  -d '{"status": "VIP", "wallet": 1000}'
+echo -e "\n"
+
+echo "=== Тест 20: Защита VIP от бесплатной булочки за 1 рубль (Цена должна остаться 1 руб.) ==="
+curl -s -X POST "http://localhost:8080/buns?adminId=3" \
+  -H "Content-Type: application/json" \
+  -d '{"price": 1}'
+echo -e "\n"
+curl -s -X POST "http://localhost:8080/buy" \
+  -H "Content-Type: application/json" \
+  -d '{"buyerId": 2, "bunId": 5}'
+echo -e "\n"
+
+echo "=== Тест 21: Админ (ID=3) пытается купить булочку (Ожидается ошибка 400) ==="
+curl -s -X POST "http://localhost:8080/buy" \
+  -H "Content-Type: application/json" \
+  -d '{"buyerId": 3, "quantity": 1}'
+echo -e "\n"
+
+echo "=== Тест 22: Покупка при нехватке средств на кошельке (Ожидается ошибка 400) ==="
+curl -s -X POST "http://localhost:8080/buns?adminId=3" \
+  -H "Content-Type: application/json" \
+  -d '{"price": 5000}'
+echo -e "\n"
+curl -s -X POST "http://localhost:8080/buy" \
+  -H "Content-Type: application/json" \
+  -d '{"buyerId": 1, "bunId": 6}'
+echo -e "\n"
+
+echo "=== Тест 23: Запрос несуществующей булочки (Ожидается ошибка 404) ==="
+curl -s -X GET "http://localhost:8080/buns/999"
+echo -e "\n"
+
+echo "=== Тест 24: Неподдерживаемый HTTP-метод GET /buy (Ожидается ошибка 405) ==="
+curl -s -X GET "http://localhost:8080/buy"
+echo -e "\n"
