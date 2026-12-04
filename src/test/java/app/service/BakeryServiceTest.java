@@ -3,6 +3,7 @@ package app.service;
 import app.dto.PurchaseResponse;
 import app.model.Bun;
 import app.model.Buyer;
+import app.model.BuyerStatus;
 import app.repository.InMemoryBunRepository;
 import app.repository.InMemoryBuyerRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,13 +19,15 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class BakeryServiceTest {
 
+    private static final String ADMIN_TOKEN = "secret-admin-token";
     private BakeryService service;
 
     @BeforeEach
     void setUp() {
         service = new BakeryService(
                 new InMemoryBunRepository(),
-                new InMemoryBuyerRepository()
+                new InMemoryBuyerRepository(),
+                ADMIN_TOKEN
         );
         service.initDefaultData();
     }
@@ -99,32 +102,21 @@ class BakeryServiceTest {
     }
 
     @Nested
-    @DisplayName("Проверка прав администратора")
+    @DisplayName("Проверка авторизации администратора по токену")
     class AdminAccessTests {
 
         @Test
-        @DisplayName("Доступ разрешен только при валидном ID администратора")
-        void shouldAllowValidAdmin() {
-            assertDoesNotThrow(() -> service.checkAdminAccess(3));
+        @DisplayName("Доступ разрешен при валидном токене администратора")
+        void shouldAllowValidAdminToken() {
+            assertDoesNotThrow(() -> service.checkAdminAccess(ADMIN_TOKEN));
         }
 
         @Test
-        @DisplayName("Доступ запрещен при отсутствии adminId (null)")
-        void shouldDenyNullAdminId() {
-            assertThrows(IllegalArgumentException.class, () -> service.checkAdminAccess(null));
-        }
-
-        @Test
-        @DisplayName("Доступ запрещен для обычного и VIP покупателя")
-        void shouldDenyNonAdminBuyers() {
-            assertThrows(IllegalArgumentException.class, () -> service.checkAdminAccess(1));
-            assertThrows(IllegalArgumentException.class, () -> service.checkAdminAccess(2));
-        }
-
-        @Test
-        @DisplayName("Ошибка NoSuchElementException, если adminId не найден")
-        void shouldThrowNotFoundWhenAdminIdDoesNotExist() {
-            assertThrows(NoSuchElementException.class, () -> service.checkAdminAccess(999));
+        @DisplayName("Доступ запрещен при отсутствии или неверном токене")
+        void shouldDenyInvalidOrMissingToken() {
+            assertThrows(SecurityException.class, () -> service.checkAdminAccess(null));
+            assertThrows(SecurityException.class, () -> service.checkAdminAccess(""));
+            assertThrows(SecurityException.class, () -> service.checkAdminAccess("wrong-token"));
         }
     }
 
@@ -133,47 +125,44 @@ class BakeryServiceTest {
     class BuyerOperationsTests {
 
         @Test
-        @DisplayName("Создание покупателя с пустым статусом назначает статус standart")
-        void shouldDefaultStatusToStandartWhenBlankOrNull() {
+        @DisplayName("Создание покупателя с null статусом назначает STANDART")
+        void shouldDefaultStatusToStandartWhenNull() {
             Buyer b1 = service.createBuyer(null, 100, null);
-            Buyer b2 = service.createBuyer("   ", 50, null);
 
-            assertEquals("standart", b1.getStatus());
-            assertEquals("standart", b2.getStatus());
-            assertEquals(5, service.getAllBuyers().size());
+            assertEquals(BuyerStatus.STANDART, b1.getStatus());
+            assertEquals(4, service.getAllBuyers().size());
         }
 
         @Test
-        @DisplayName("Запрет создания VIP или admin без прав администратора и запрет невалидного статуса")
-        void shouldForbidSelfAssigningPrivilegedOrInvalidStatuses() {
-            assertThrows(IllegalArgumentException.class, () -> service.createBuyer("admin", 100, null));
-            assertThrows(IllegalArgumentException.class, () -> service.createBuyer("VIP", 100, 1));
-            assertThrows(IllegalArgumentException.class, () -> service.createBuyer("hacker", 100, 3));
+        @DisplayName("Запрет создания VIP или ADMIN без токена администратора")
+        void shouldForbidSelfAssigningPrivilegedStatuses() {
+            assertThrows(SecurityException.class, () -> service.createBuyer(BuyerStatus.ADMIN, 100, null));
+            assertThrows(SecurityException.class, () -> service.createBuyer(BuyerStatus.VIP, 100, "wrong"));
 
-            Buyer vip = service.createBuyer("VIP", 500, 3);
-            assertEquals("VIP", vip.getStatus());
+            Buyer vip = service.createBuyer(BuyerStatus.VIP, 500, ADMIN_TOKEN);
+            assertEquals(BuyerStatus.VIP, vip.getStatus());
         }
 
         @Test
         @DisplayName("Создание покупателя с нулевым балансом разрешено, с отрицательным — ошибка")
         void shouldValidateBuyerWalletOnCreate() {
-            Buyer zeroWalletBuyer = service.createBuyer("standart", 0, null);
+            Buyer zeroWalletBuyer = service.createBuyer(BuyerStatus.STANDART, 0, null);
             assertEquals(0, zeroWalletBuyer.getWallet());
 
-            assertThrows(IllegalArgumentException.class, () -> service.createBuyer("standart", -1, null));
+            assertThrows(IllegalArgumentException.class, () -> service.createBuyer(BuyerStatus.STANDART, -1, null));
         }
 
         @Test
-        @DisplayName("Пополнение баланса доступно без adminId, а смена статуса требует прав админа")
+        @DisplayName("Пополнение баланса доступно без токена, а смена статуса требует токен админа")
         void shouldUpdateBuyerFieldsWithProperAccessControl() {
             Buyer updatedWalletOnly = service.updateBuyer(1, null, 400, null);
-            assertEquals("standart", updatedWalletOnly.getStatus());
+            assertEquals(BuyerStatus.STANDART, updatedWalletOnly.getStatus());
             assertEquals(400, updatedWalletOnly.getWallet());
 
-            assertThrows(IllegalArgumentException.class, () -> service.updateBuyer(1, "VIP", 400, null));
+            assertThrows(SecurityException.class, () -> service.updateBuyer(1, BuyerStatus.VIP, 400, null));
 
-            Buyer promoted = service.updateBuyer(1, "VIP", 350, 3);
-            assertEquals("VIP", promoted.getStatus());
+            Buyer promoted = service.updateBuyer(1, BuyerStatus.VIP, 350, ADMIN_TOKEN);
+            assertEquals(BuyerStatus.VIP, promoted.getStatus());
             assertEquals(350, promoted.getWallet());
         }
 
@@ -185,15 +174,17 @@ class BakeryServiceTest {
         }
 
         @Test
-        @DisplayName("Удаление покупателя убирает его из хранилища")
-        void shouldDeleteBuyer() {
-            service.deleteBuyer(1);
+        @DisplayName("Удаление обычного покупателя админом работает, а удаление ADMIN запрещено")
+        void shouldDeleteRegularBuyerAndForbidDeletingAdmin() {
+            assertThrows(SecurityException.class, () -> service.deleteBuyer(1, null));
+            assertThrows(IllegalArgumentException.class, () -> service.deleteBuyer(3, ADMIN_TOKEN));
+
+            service.deleteBuyer(1, ADMIN_TOKEN);
             assertEquals(2, service.getAllBuyers().size());
             assertThrows(NoSuchElementException.class, () -> service.getBuyerById(1));
-            assertThrows(NoSuchElementException.class, () -> service.deleteBuyer(1));
         }
     }
-
+    
     @Nested
     @DisplayName("Бизнес-логика покупки булочек (buyBuns)")
     class PurchaseTests {
@@ -246,7 +237,7 @@ class BakeryServiceTest {
         }
 
         @Test
-        @DisplayName("Граничный случай: standart покупает ровно 5 булочек за раз (максимальный лимит)")
+        @DisplayName("Граничный случай: STANDART покупает ровно 5 булочек за раз (максимальный лимит)")
         void shouldAllowStandartBuyerToBuyExactlyFiveBuns() {
             service.createBun(10);
             service.createBun(10);
@@ -277,7 +268,7 @@ class BakeryServiceTest {
         }
 
         @Test
-        @DisplayName("Ошибка: standart не может купить больше 5 булочек за раз")
+        @DisplayName("Ошибка: STANDART не может купить больше 5 булочек за раз")
         void shouldForbidStandartFromBuyingMoreThanFiveBuns() {
             for (int i = 0; i < 5; i++) {
                 service.createBun(10);
@@ -289,10 +280,27 @@ class BakeryServiceTest {
         }
 
         @Test
-        @DisplayName("Ошибка: количество булочек <= 0")
-        void shouldFailWhenQuantityIsZeroOrNegative() {
+        @DisplayName("Ошибка: количество булочек <= 0 (в том числе при переданном bunId)")
+        void shouldFailWhenQuantityIsZeroOrNegativeEvenWithBunId() {
             assertThrows(IllegalArgumentException.class, () -> service.buyBuns(1, null, 0));
             assertThrows(IllegalArgumentException.class, () -> service.buyBuns(1, null, -2));
+            assertThrows(IllegalArgumentException.class, () -> service.buyBuns(1, 1, -10));
+            assertThrows(IllegalArgumentException.class, () -> service.buyBuns(1, 1, 0));
+            assertEquals(3, service.getAllBunsInfo().get("stockCount"));
+        }
+
+        @Test
+        @DisplayName("Ошибка: переполнение int при покупке двух булочек по 1,5 миллиарда рублей")
+        void shouldPreventIntegerOverflowWhenBuyingExpensiveBuns() {
+            service.deleteBun(1);
+            service.deleteBun(2);
+            service.deleteBun(3);
+            service.createBun(1_500_000_000);
+            service.createBun(1_500_000_000);
+
+            assertThrows(IllegalArgumentException.class, () -> service.buyBuns(1, null, 2));
+            assertEquals(200, service.getBuyerById(1).getWallet());
+            assertEquals(2, service.getAllBunsInfo().get("stockCount"));
         }
 
         @Test

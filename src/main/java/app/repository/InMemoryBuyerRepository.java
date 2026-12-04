@@ -1,6 +1,7 @@
 package app.repository;
 
 import app.model.Buyer;
+import app.model.BuyerStatus;
 import org.springframework.stereotype.Repository;
 
 import java.util.*;
@@ -12,7 +13,7 @@ public class InMemoryBuyerRepository implements BuyerRepository {
     private int nextId = 1;
 
     @Override
-    public Buyer save(String status, int wallet) {
+    public Buyer save(BuyerStatus status, int wallet) {
         Buyer buyer = new Buyer(nextId++, status, wallet);
         storage.put(buyer.getId(), buyer);
         return buyer;

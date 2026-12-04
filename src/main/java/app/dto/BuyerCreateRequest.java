@@ -1,11 +1,12 @@
 package app.dto;
 
+import app.model.BuyerStatus;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 
 public class BuyerCreateRequest {
 
-    private String status;
+    private BuyerStatus status;
 
     @NotNull(message = "Баланс кошелька обязателен")
     @Min(value = 0, message = "Баланс кошелька не может быть отрицательным")
@@ -14,16 +15,16 @@ public class BuyerCreateRequest {
     public BuyerCreateRequest() {
     }
 
-    public BuyerCreateRequest(String status, Integer wallet) {
+    public BuyerCreateRequest(BuyerStatus status, Integer wallet) {
         this.status = status;
         this.wallet = wallet;
     }
 
-    public String getStatus() {
+    public BuyerStatus getStatus() {
         return status;
     }
 
-    public void setStatus(String status) {
+    public void setStatus(BuyerStatus status) {
         this.status = status;
     }
 

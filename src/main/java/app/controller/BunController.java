@@ -35,9 +35,9 @@ public class BunController {
 
     @PostMapping
     public ResponseEntity<Bun> createBun(
-            @RequestParam(required = false) Integer adminId,
+            @RequestHeader(value = "X-Admin-Token", required = false) String adminToken,
             @Valid @RequestBody BunRequest request) {
-        service.checkAdminAccess(adminId);
+        service.checkAdminAccess(adminToken);
         Bun created = service.createBun(request.getPrice());
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
@@ -45,29 +45,29 @@ public class BunController {
     @PutMapping("/{id}")
     public Bun updateBun(
             @PathVariable int id,
-            @RequestParam(required = false) Integer adminId,
+            @RequestHeader(value = "X-Admin-Token", required = false) String adminToken,
             @Valid @RequestBody BunRequest request) {
-        service.checkAdminAccess(adminId);
+        service.checkAdminAccess(adminToken);
         return service.updateBunPrice(id, request.getPrice());
     }
 
     @PutMapping
     public Bun updateBunByQuery(
             @RequestParam(required = false) Integer id,
-            @RequestParam(required = false) Integer adminId,
+            @RequestHeader(value = "X-Admin-Token", required = false) String adminToken,
             @Valid @RequestBody BunRequest request) {
         if (id == null) {
             throw new IllegalArgumentException("Укажите ID булочки в пути (/buns/{id})");
         }
-        service.checkAdminAccess(adminId);
+        service.checkAdminAccess(adminToken);
         return service.updateBunPrice(id, request.getPrice());
     }
 
     @DeleteMapping("/{id}")
     public Map<String, Object> deleteBun(
             @PathVariable int id,
-            @RequestParam(required = false) Integer adminId) {
-        service.checkAdminAccess(adminId);
+            @RequestHeader(value = "X-Admin-Token", required = false) String adminToken) {
+        service.checkAdminAccess(adminToken);
         service.deleteBun(id);
         return service.getAllBunsInfo();
     }
@@ -75,11 +75,11 @@ public class BunController {
     @DeleteMapping
     public Map<String, Object> deleteBunByQuery(
             @RequestParam(required = false) Integer id,
-            @RequestParam(required = false) Integer adminId) {
+            @RequestHeader(value = "X-Admin-Token", required = false) String adminToken) {
         if (id == null) {
             throw new IllegalArgumentException("Укажите ID булочки в пути (/buns/{id})");
         }
-        service.checkAdminAccess(adminId);
+        service.checkAdminAccess(adminToken);
         service.deleteBun(id);
         return service.getAllBunsInfo();
     }

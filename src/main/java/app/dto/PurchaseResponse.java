@@ -1,9 +1,11 @@
 package app.dto;
 
+import app.model.BuyerStatus;
+
 public record PurchaseResponse(
         String message,
         int buyerId,
-        String buyerStatus,
+        BuyerStatus buyerStatus,
         int boughtCount,
         int totalPrice,
         int remainingWallet,

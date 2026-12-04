@@ -2,13 +2,13 @@ package app.model;
 
 public class Buyer {
     private int id;
-    private String status;
+    private BuyerStatus status;
     private int wallet;
 
     public Buyer() {
     }
 
-    public Buyer(int id, String status, int wallet) {
+    public Buyer(int id, BuyerStatus status, int wallet) {
         this.id = id;
         this.status = status;
         this.wallet = wallet;
@@ -22,11 +22,11 @@ public class Buyer {
         this.id = id;
     }
 
-    public String getStatus() {
+    public BuyerStatus getStatus() {
         return status;
     }
 
-    public void setStatus(String status) {
+    public void setStatus(BuyerStatus status) {
         this.status = status;
     }
 

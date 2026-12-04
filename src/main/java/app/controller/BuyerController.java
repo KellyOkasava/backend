@@ -36,43 +36,47 @@ public class BuyerController {
 
     @PostMapping
     public ResponseEntity<Buyer> createBuyer(
-            @RequestParam(required = false) Integer adminId,
+            @RequestHeader(value = "X-Admin-Token", required = false) String adminToken,
             @Valid @RequestBody BuyerCreateRequest request) {
-        Buyer created = service.createBuyer(request.getStatus(), request.getWallet(), adminId);
+        Buyer created = service.createBuyer(request.getStatus(), request.getWallet(), adminToken);
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
     @PutMapping("/{id}")
     public Buyer updateBuyer(
             @PathVariable int id,
-            @RequestParam(required = false) Integer adminId,
+            @RequestHeader(value = "X-Admin-Token", required = false) String adminToken,
             @Valid @RequestBody BuyerUpdateRequest request) {
-        return service.updateBuyer(id, request.getStatus(), request.getWallet(), adminId);
+        return service.updateBuyer(id, request.getStatus(), request.getWallet(), adminToken);
     }
 
     @PutMapping
     public Buyer updateBuyerByQuery(
             @RequestParam(required = false) Integer id,
-            @RequestParam(required = false) Integer adminId,
+            @RequestHeader(value = "X-Admin-Token", required = false) String adminToken,
             @Valid @RequestBody BuyerUpdateRequest request) {
         if (id == null) {
             throw new IllegalArgumentException("Укажите ID покупателя в пути (/buyers/{id})");
         }
-        return service.updateBuyer(id, request.getStatus(), request.getWallet(), adminId);
+        return service.updateBuyer(id, request.getStatus(), request.getWallet(), adminToken);
     }
 
     @DeleteMapping("/{id}")
-    public List<Buyer> deleteBuyer(@PathVariable int id) {
-        service.deleteBuyer(id);
+    public List<Buyer> deleteBuyer(
+            @PathVariable int id,
+            @RequestHeader(value = "X-Admin-Token", required = false) String adminToken) {
+        service.deleteBuyer(id, adminToken);
         return service.getAllBuyers();
     }
 
     @DeleteMapping
-    public List<Buyer> deleteBuyerByQuery(@RequestParam(required = false) Integer id) {
+    public List<Buyer> deleteBuyerByQuery(
+            @RequestParam(required = false) Integer id,
+            @RequestHeader(value = "X-Admin-Token", required = false) String adminToken) {
         if (id == null) {
             throw new IllegalArgumentException("Укажите ID покупателя в пути (/buyers/{id})");
         }
-        service.deleteBuyer(id);
+        service.deleteBuyer(id, adminToken);
         return service.getAllBuyers();
     }
 }

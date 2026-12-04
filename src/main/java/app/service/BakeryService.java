@@ -3,9 +3,11 @@ package app.service;
 import app.dto.PurchaseResponse;
 import app.model.Bun;
 import app.model.Buyer;
+import app.model.BuyerStatus;
 import app.repository.BunRepository;
 import app.repository.BuyerRepository;
 import jakarta.annotation.PostConstruct;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
@@ -13,14 +15,17 @@ import java.util.*;
 @Service
 public class BakeryService {
 
-    private static final Set<String> ALLOWED_STATUSES = Set.of("standart", "vip", "admin");
-
     private final BunRepository bunRepository;
     private final BuyerRepository buyerRepository;
+    private final String adminToken;
 
-    public BakeryService(BunRepository bunRepository, BuyerRepository buyerRepository) {
+    public BakeryService(
+            BunRepository bunRepository,
+            BuyerRepository buyerRepository,
+            @Value("${bakery.admin.token:secret-admin-token}") String adminToken) {
         this.bunRepository = bunRepository;
         this.buyerRepository = buyerRepository;
+        this.adminToken = adminToken;
     }
 
     @PostConstruct
@@ -28,10 +33,11 @@ public class BakeryService {
         createBun(67);
         createBun(67);
         createBun(75);
-        buyerRepository.save("standart", 200);
-        buyerRepository.save("VIP", 500);
-        buyerRepository.save("admin", 0);
+        buyerRepository.save(BuyerStatus.STANDART, 200);
+        buyerRepository.save(BuyerStatus.VIP, 500);
+        buyerRepository.save(BuyerStatus.ADMIN, 0);
     }
+
 
     public Map<String, Object> getAllBunsInfo() {
         Map<String, Object> info = new LinkedHashMap<>();
@@ -67,13 +73,9 @@ public class BakeryService {
         }
     }
 
-    public void checkAdminAccess(Integer adminId) {
-        if (adminId == null) {
-            throw new IllegalArgumentException("Доступ запрещен: необходимо указать adminId");
-        }
-        Buyer user = getBuyerById(adminId);
-        if (!"admin".equalsIgnoreCase(user.getStatus())) {
-            throw new IllegalArgumentException("Доступ запрещен: пользователь с ID " + adminId + " не является admin");
+        public void checkAdminAccess(String token) {
+        if (token == null || token.isBlank() || !adminToken.equals(token)) {
+            throw new SecurityException("Доступ запрещен: неверный или отсутствует токен администратора");
         }
     }
 
@@ -86,27 +88,26 @@ public class BakeryService {
                 .orElseThrow(() -> new NoSuchElementException("Покупатель с ID " + id + " не найден"));
     }
 
-    public Buyer createBuyer(String status, int wallet, Integer adminId) {
+    public Buyer createBuyer(BuyerStatus status, int wallet, String adminToken) {
         if (wallet < 0) {
             throw new IllegalArgumentException("Баланс кошелька не может быть отрицательным");
         }
-        String validStatus = (status == null || status.isBlank()) ? "standart" : normalizeStatus(status);
+        BuyerStatus validStatus = (status == null) ? BuyerStatus.STANDART : status;
 
-        if (!"standart".equalsIgnoreCase(validStatus)) {
-            checkAdminAccess(adminId);
+        if (validStatus != BuyerStatus.STANDART) {
+            checkAdminAccess(adminToken);
         }
 
         return buyerRepository.save(validStatus, wallet);
     }
 
-    public Buyer updateBuyer(int id, String newStatus, Integer newWallet, Integer adminId) {
+    public Buyer updateBuyer(int id, BuyerStatus newStatus, Integer newWallet, String adminToken) {
         Buyer buyer = getBuyerById(id);
-        if (newStatus != null && !newStatus.isBlank()) {
-            String validStatus = normalizeStatus(newStatus);
-            if (!validStatus.equalsIgnoreCase(buyer.getStatus())) {
-                checkAdminAccess(adminId);
+        if (newStatus != null) {
+            if (newStatus != buyer.getStatus()) {
+                checkAdminAccess(adminToken);
             }
-            buyer.setStatus(validStatus);
+            buyer.setStatus(newStatus);
         }
         if (newWallet != null) {
             if (newWallet < 0) {
@@ -117,29 +118,36 @@ public class BakeryService {
         return buyer;
     }
 
-    public void deleteBuyer(int id) {
-        if (!buyerRepository.deleteById(id)) {
-            throw new NoSuchElementException("Покупатель с ID " + id + " не найден");
+    public void deleteBuyer(int id, String adminToken) {
+        checkAdminAccess(adminToken);
+        Buyer buyer = getBuyerById(id);
+        if (buyer.getStatus() == BuyerStatus.ADMIN) {
+            throw new IllegalArgumentException("Нельзя удалить администратора");
         }
+        buyerRepository.deleteById(id);
     }
 
-    public PurchaseResponse buyBuns(int buyerId, Integer bunId, Integer quantity) {
+       public PurchaseResponse buyBuns(int buyerId, Integer bunId, Integer quantity) {
+        if (quantity != null && quantity <= 0) {
+            throw new IllegalArgumentException("Количество булочек должно быть больше 0");
+        }
+
         Buyer buyer = getBuyerById(buyerId);
 
-        if ("admin".equalsIgnoreCase(buyer.getStatus())) {
+        if (buyer.getStatus() == BuyerStatus.ADMIN) {
             throw new IllegalArgumentException("Администратор не может покупать булочки!");
         }
 
         List<Bun> bunsToBuy = new ArrayList<>();
 
         if (bunId != null) {
+            if (quantity != null && quantity > 1) {
+                throw new IllegalArgumentException("При указании bunId можно купить только 1 конкретную булочку");
+            }
             bunsToBuy.add(getBunById(bunId));
         } else {
             int count = (quantity == null) ? 1 : quantity;
-            if (count <= 0) {
-                throw new IllegalArgumentException("Количество булочек должно быть больше 0");
-            }
-            if ("standart".equalsIgnoreCase(buyer.getStatus()) && count > 5) {
+            if (buyer.getStatus() == BuyerStatus.STANDART && count > 5) {
                 throw new IllegalArgumentException("Обычный клиент (standart) не может купить больше 5 булочек за раз");
             }
             int currentStock = bunRepository.count();
@@ -152,20 +160,21 @@ public class BakeryService {
             }
         }
 
-        int totalPrice = 0;
+        long totalPrice = 0;
         for (Bun b : bunsToBuy) {
             totalPrice += b.getPrice();
         }
 
-        if ("VIP".equalsIgnoreCase(buyer.getStatus())) {
-            totalPrice = (int) Math.ceil(totalPrice * 0.8);
+        if (buyer.getStatus() == BuyerStatus.VIP) {
+            totalPrice = (long) Math.ceil(totalPrice * 0.8);
         }
 
         if (buyer.getWallet() < totalPrice) {
             throw new IllegalArgumentException("Недостаточно средств! Нужно: " + totalPrice + ", на счете: " + buyer.getWallet());
         }
 
-        buyer.setWallet(buyer.getWallet() - totalPrice);
+        int finalPrice = (int) totalPrice;
+        buyer.setWallet(buyer.getWallet() - finalPrice);
         for (Bun b : bunsToBuy) {
             bunRepository.deleteById(b.getId());
         }
@@ -175,20 +184,9 @@ public class BakeryService {
                 buyer.getId(),
                 buyer.getStatus(),
                 bunsToBuy.size(),
-                totalPrice,
+                finalPrice,
                 buyer.getWallet(),
                 bunRepository.count()
         );
-    }
-
-    private String normalizeStatus(String status) {
-        String trimmed = status.trim();
-        if (!ALLOWED_STATUSES.contains(trimmed.toLowerCase())) {
-            throw new IllegalArgumentException("Недопустимый статус: " + status + ". Разрешены: standart, VIP, admin");
-        }
-        if ("vip".equalsIgnoreCase(trimmed)) {
-            return "VIP";
-        }
-        return trimmed.toLowerCase();
     }
 }
