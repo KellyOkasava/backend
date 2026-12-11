@@ -1,22 +1,41 @@
 package app.model;
 
+import jakarta.persistence.*;
+
+@Entity
+@Table(name = "buns")
 public class Bun {
-    private int id;
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Integer id;
+
+    @Column(nullable = false)
     private int price;
+
+    @Column(nullable = false, length = 100)
+    private String name = "Классическая булочка";
 
     public Bun() {
     }
 
-    public Bun(int id, int price) {
+    public Bun(Integer id, int price) {
         this.id = id;
         this.price = price;
+        this.name = "Классическая булочка";
     }
 
-    public int getId() {
+    public Bun(Integer id, int price, String name) {
+        this.id = id;
+        this.price = price;
+        this.name = (name == null || name.isBlank()) ? "Классическая булочка" : name.trim();
+    }
+
+    public Integer getId() {
         return id;
     }
 
-    public void setId(int id) {
+    public void setId(Integer id) {
         this.id = id;
     }
 
@@ -26,5 +45,13 @@ public class Bun {
 
     public void setPrice(int price) {
         this.price = price;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public void setName(String name) {
+        this.name = (name == null || name.isBlank()) ? "Классическая булочка" : name.trim();
     }
 }

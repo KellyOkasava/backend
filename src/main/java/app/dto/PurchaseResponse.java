@@ -2,6 +2,8 @@ package app.dto;
 
 import app.model.BuyerStatus;
 
+import java.util.List;
+
 public record PurchaseResponse(
         String message,
         int buyerId,
@@ -9,6 +11,7 @@ public record PurchaseResponse(
         int boughtCount,
         int totalPrice,
         int remainingWallet,
-        int remainingStock
+        int remainingStock,
+        List<Integer> createdOrderIds
 ) {
 }

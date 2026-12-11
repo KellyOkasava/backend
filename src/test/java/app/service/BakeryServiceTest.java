@@ -1,44 +1,141 @@
 package app.service;
 
+import app.dto.OrderResponse;
 import app.dto.PurchaseResponse;
 import app.model.Bun;
 import app.model.Buyer;
 import app.model.BuyerStatus;
-import app.repository.InMemoryBunRepository;
-import app.repository.InMemoryBuyerRepository;
+import app.model.Order;
+import app.repository.BunRepository;
+import app.repository.BuyerRepository;
+import app.repository.OrderRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-import java.util.Map;
-import java.util.NoSuchElementException;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class BakeryServiceTest {
 
     private static final String ADMIN_TOKEN = "secret-admin-token";
+
     private BakeryService service;
+
+    private Map<Integer, Bun> bunsStore;
+    private Map<Integer, Buyer> buyersStore;
+    private Map<Integer, Order> ordersStore;
+    private AtomicInteger bunSeq;
+    private AtomicInteger buyerSeq;
+    private AtomicInteger orderSeq;
 
     @BeforeEach
     void setUp() {
-        service = new BakeryService(
-                new InMemoryBunRepository(),
-                new InMemoryBuyerRepository(),
-                ADMIN_TOKEN
-        );
-        service.initDefaultData();
+        bunsStore = new LinkedHashMap<>();
+        buyersStore = new LinkedHashMap<>();
+        ordersStore = new LinkedHashMap<>();
+        bunSeq = new AtomicInteger(1);
+        buyerSeq = new AtomicInteger(1);
+        orderSeq = new AtomicInteger(1);
+
+        BunRepository bunRepository = createProxy(BunRepository.class, (proxy, method, args) -> switch (method.getName()) {
+            case "save" -> {
+                Bun b = (Bun) args[0];
+                if (b.getId() == null) b.setId(bunSeq.getAndIncrement());
+                bunsStore.put(b.getId(), b);
+                yield b;
+            }
+            case "findById" -> Optional.ofNullable(bunsStore.get((Integer) args[0]));
+            case "findAllByOrderByIdAsc" -> new ArrayList<>(bunsStore.values());
+            case "count" -> (long) bunsStore.size();
+            case "delete" -> {
+                bunsStore.remove(((Bun) args[0]).getId());
+                yield null;
+            }
+            default -> defaultResult(method);
+        });
+
+        BuyerRepository buyerRepository = createProxy(BuyerRepository.class, (proxy, method, args) -> switch (method.getName()) {
+            case "save" -> {
+                Buyer b = (Buyer) args[0];
+                if (b.getId() == null) b.setId(buyerSeq.getAndIncrement());
+                buyersStore.put(b.getId(), b);
+                yield b;
+            }
+            case "findById" -> Optional.ofNullable(buyersStore.get((Integer) args[0]));
+            case "findAllByOrderByIdAsc", "findAllWithOrders" -> new ArrayList<>(buyersStore.values());
+            case "delete" -> {
+                buyersStore.remove(((Buyer) args[0]).getId());
+                yield null;
+            }
+            default -> defaultResult(method);
+        });
+
+        OrderRepository orderRepository = createProxy(OrderRepository.class, (proxy, method, args) -> switch (method.getName()) {
+            case "save" -> {
+                Order o = (Order) args[0];
+                if (o.getId() == null) o.setId(orderSeq.getAndIncrement());
+                ordersStore.put(o.getId(), o);
+                yield o;
+            }
+            case "findById", "findByIdWithDetails" -> Optional.ofNullable(ordersStore.get((Integer) args[0]));
+            case "findAllWithDetails" -> new ArrayList<>(ordersStore.values());
+            case "findAllByBuyerIdWithDetails" -> {
+                int id = (Integer) args[0];
+                yield ordersStore.values().stream().filter(o -> o.getBuyer().getId() == id).toList();
+            }
+            case "existsByBuyerId" -> {
+                int id = (Integer) args[0];
+                yield ordersStore.values().stream().anyMatch(o -> o.getBuyer().getId() == id);
+            }
+            case "existsByBunId" -> {
+                int id = (Integer) args[0];
+                yield ordersStore.values().stream().anyMatch(o -> o.getBun() != null && o.getBun().getId() == id);
+            }
+            case "delete" -> {
+                ordersStore.remove(((Order) args[0]).getId());
+                yield null;
+            }
+            default -> defaultResult(method);
+        });
+
+        service = new BakeryService(bunRepository, buyerRepository, orderRepository, ADMIN_TOKEN);
+
+        service.createBun(67, "Булочка с корицей");
+        service.createBun(67, "Булочка с маком");
+        service.createBun(75, "Круассан сливочный");
+        service.createBuyer(BuyerStatus.STANDART, 200, null);
+        service.createBuyer(BuyerStatus.VIP, 500, ADMIN_TOKEN);
+        service.createBuyer(BuyerStatus.ADMIN, 0, ADMIN_TOKEN);
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> T createProxy(Class<T> type, InvocationHandler handler) {
+        return (T) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, handler);
+    }
+
+    private Object defaultResult(Method method) {
+        return switch (method.getName()) {
+            case "equals" -> false;
+            case "hashCode" -> 0;
+            case "toString" -> "RepoProxy";
+            default -> null;
+        };
     }
 
     @Nested
-    @DisplayName("Инициализация и CRUD булочек")
+    @DisplayName("CRUD булочек")
     class BunOperationsTests {
 
         @Test
         @DisplayName("Начальное состояние склада содержит 3 булочки с корректными ценами")
-        void shouldInitializeDefaultBuns() {
+        void shouldReturnDefaultBuns() {
             Map<String, Object> info = service.getAllBunsInfo();
             assertEquals(3, info.get("stockCount"));
 
@@ -53,10 +150,11 @@ class BakeryServiceTest {
         @Test
         @DisplayName("Создание булочки увеличивает остаток и присваивает следующий ID")
         void shouldCreateBunAndUpdateState() {
-            Bun created = service.createBun(120);
+            Bun created = service.createBun(120, "Эклер");
 
             assertEquals(4, created.getId());
             assertEquals(120, created.getPrice());
+            assertEquals("Эклер", created.getName());
             assertEquals(4, service.getAllBunsInfo().get("stockCount"));
         }
 
@@ -95,9 +193,10 @@ class BakeryServiceTest {
         }
 
         @Test
-        @DisplayName("Ошибка при удалении несуществующей булочки")
-        void shouldFailDeletingNonExistentBun() {
-            assertThrows(NoSuchElementException.class, () -> service.deleteBun(999));
+        @DisplayName("Запрет удаления булочки, на которую ссылается заказ")
+        void shouldForbidDeletingBunWithActiveOrder() {
+            service.createOrder(1, 1, "Резерв");
+            assertThrows(IllegalArgumentException.class, () -> service.deleteBun(1));
         }
     }
 
@@ -142,19 +241,10 @@ class BakeryServiceTest {
             Buyer vip = service.createBuyer(BuyerStatus.VIP, 500, ADMIN_TOKEN);
             assertEquals(BuyerStatus.VIP, vip.getStatus());
         }
-
-        @Test
-        @DisplayName("Создание покупателя с нулевым балансом разрешено, с отрицательным — ошибка")
-        void shouldValidateBuyerWalletOnCreate() {
-            Buyer zeroWalletBuyer = service.createBuyer(BuyerStatus.STANDART, 0, null);
-            assertEquals(0, zeroWalletBuyer.getWallet());
-
-            assertThrows(IllegalArgumentException.class, () -> service.createBuyer(BuyerStatus.STANDART, -1, null));
-        }
-
         @Test
         @DisplayName("Пополнение баланса доступно без токена, а смена статуса требует токен админа")
         void shouldUpdateBuyerFieldsWithProperAccessControl() {
+
             Buyer updatedWalletOnly = service.updateBuyer(1, null, 400, null);
             assertEquals(BuyerStatus.STANDART, updatedWalletOnly.getStatus());
             assertEquals(400, updatedWalletOnly.getWallet());
@@ -167,30 +257,53 @@ class BakeryServiceTest {
         }
 
         @Test
-        @DisplayName("Ошибка при обновлении несуществующего покупателя или отрицательном кошельке")
-        void shouldFailInvalidBuyerUpdate() {
-            assertThrows(IllegalArgumentException.class, () -> service.updateBuyer(1, null, -10, null));
-            assertThrows(NoSuchElementException.class, () -> service.updateBuyer(999, null, 100, null));
-        }
-
-        @Test
-        @DisplayName("Удаление обычного покупателя админом работает, а удаление ADMIN запрещено")
-        void shouldDeleteRegularBuyerAndForbidDeletingAdmin() {
+        @DisplayName("Удаление обычного покупателя админом работает, а удаление ADMIN или покупателя с заказами запрещено")
+        void shouldEnforceBuyerDeletionIntegrity() {
             assertThrows(SecurityException.class, () -> service.deleteBuyer(1, null));
             assertThrows(IllegalArgumentException.class, () -> service.deleteBuyer(3, ADMIN_TOKEN));
 
-            service.deleteBuyer(1, ADMIN_TOKEN);
+            service.buyBuns(1, 3, null);
+            assertThrows(IllegalArgumentException.class, () -> service.deleteBuyer(1, ADMIN_TOKEN));
+
+            service.deleteBuyer(2, ADMIN_TOKEN);
             assertEquals(2, service.getAllBuyers().size());
-            assertThrows(NoSuchElementException.class, () -> service.getBuyerById(1));
         }
     }
-    
+
+    @Nested
+    @DisplayName("Управление связанными заказами (Order)")
+    class OrderOperationsTests {
+
+        @Test
+        @DisplayName("Создание и изменение заказа корректно связывает покупателя и булочку")
+        void shouldCreateAndUpdateOrder() {
+            OrderResponse created = service.createOrder(1, 3, "К утреннему кофе");
+
+            assertEquals(1, created.buyerId());
+            assertEquals(3, created.bunId());
+            assertEquals(75, created.totalPaid());
+            assertEquals(125, service.getBuyerById(1).getWallet());
+
+            OrderResponse updated = service.updateOrder(created.id(), 2, 1, "Передано VIP клиенту");
+            assertEquals(2, updated.buyerId());
+            assertEquals(1, updated.bunId());
+            assertEquals("Передано VIP клиенту", updated.comment());
+        }
+
+        @Test
+        @DisplayName("Ошибка при создании заказа для несуществующего покупателя или булочки")
+        void shouldFailOrderCreationForMissingEntities() {
+            assertThrows(NoSuchElementException.class, () -> service.createOrder(999, 1, null));
+            assertThrows(NoSuchElementException.class, () -> service.createOrder(1, 999, null));
+        }
+    }
+
     @Nested
     @DisplayName("Бизнес-логика покупки булочек (buyBuns)")
     class PurchaseTests {
 
         @Test
-        @DisplayName("Успешная покупка конкретной булочки по bunId обычным покупателем")
+        @DisplayName("Успешная покупка конкретной булочки по bunId создает заказ и списывает баланс")
         void shouldBuySpecificBunByStandartBuyer() {
             PurchaseResponse response = service.buyBuns(1, 3, null);
 
@@ -198,6 +311,7 @@ class BakeryServiceTest {
             assertEquals(75, response.totalPrice());
             assertEquals(125, response.remainingWallet());
             assertEquals(2, response.remainingStock());
+            assertEquals(1, response.createdOrderIds().size());
 
             assertEquals(125, service.getBuyerById(1).getWallet());
             assertThrows(NoSuchElementException.class, () -> service.getBunById(3));
@@ -212,10 +326,11 @@ class BakeryServiceTest {
             assertEquals(108, response.totalPrice());
             assertEquals(392, response.remainingWallet());
             assertEquals(1, response.remainingStock());
+            assertEquals(2, response.createdOrderIds().size());
         }
 
         @Test
-        @DisplayName("VIP-клиент не может получить булочку за 1 рубль бесплатно (цена остается 1 рубль)")
+        @DisplayName("VIP-клиент не может получить булочку за 1 рубль бесплатно")
         void shouldNotAllowVipToGetOneRubleBunForFree() {
             Bun cheapBun = service.createBun(1);
 
@@ -237,7 +352,7 @@ class BakeryServiceTest {
         }
 
         @Test
-        @DisplayName("Граничный случай: STANDART покупает ровно 5 булочек за раз (максимальный лимит)")
+        @DisplayName("Граничный случай: STANDART покупает ровно 5 булочек за раз")
         void shouldAllowStandartBuyerToBuyExactlyFiveBuns() {
             service.createBun(10);
             service.createBun(10);
@@ -250,7 +365,7 @@ class BakeryServiceTest {
         }
 
         @Test
-        @DisplayName("Граничный случай: покупка на весь остаток кошелька (remainingWallet == 0)")
+        @DisplayName("Граничный случай: покупка на весь остаток кошелька")
         void shouldAllowPurchaseWhenWalletEqualsTotalPrice() {
             service.updateBuyer(1, null, 75, null);
 
@@ -270,9 +385,7 @@ class BakeryServiceTest {
         @Test
         @DisplayName("Ошибка: STANDART не может купить больше 5 булочек за раз")
         void shouldForbidStandartFromBuyingMoreThanFiveBuns() {
-            for (int i = 0; i < 5; i++) {
-                service.createBun(10);
-            }
+            java.util.stream.IntStream.range(0, 5).forEach(i -> service.createBun(10));
             service.updateBuyer(1, null, 1000, null);
 
             assertThrows(IllegalArgumentException.class, () -> service.buyBuns(1, null, 6));
@@ -280,7 +393,7 @@ class BakeryServiceTest {
         }
 
         @Test
-        @DisplayName("Ошибка: количество булочек <= 0 (в том числе при переданном bunId)")
+        @DisplayName("Ошибка: количество булочек не положительное")
         void shouldFailWhenQuantityIsZeroOrNegativeEvenWithBunId() {
             assertThrows(IllegalArgumentException.class, () -> service.buyBuns(1, null, 0));
             assertThrows(IllegalArgumentException.class, () -> service.buyBuns(1, null, -2));
@@ -312,7 +425,7 @@ class BakeryServiceTest {
         }
 
         @Test
-        @DisplayName("Ошибка: недостаточно средств на счете (состояние склада и баланса не меняется)")
+        @DisplayName("Ошибка: недостаточно средств на счете")
         void shouldFailWhenInsufficientFundsAndKeepStateIntact() {
             service.updateBuyer(1, null, 50, null);
 

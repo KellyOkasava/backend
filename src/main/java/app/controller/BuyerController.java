@@ -2,6 +2,7 @@ package app.controller;
 
 import app.dto.BuyerCreateRequest;
 import app.dto.BuyerUpdateRequest;
+import app.dto.BuyerWithOrdersResponse;
 import app.model.Buyer;
 import app.service.BakeryService;
 import jakarta.validation.Valid;
@@ -29,9 +30,19 @@ public class BuyerController {
         return service.getBuyerById(id);
     }
 
+    @GetMapping("/with-orders")
+    public List<BuyerWithOrdersResponse> getBuyersWithOrders() {
+        return service.getAllBuyersWithOrders();
+    }
+
     @GetMapping("/{id}")
     public Buyer getBuyerById(@PathVariable int id) {
         return service.getBuyerById(id);
+    }
+
+    @GetMapping("/{id}/orders")
+    public BuyerWithOrdersResponse getBuyerWithOrdersById(@PathVariable int id) {
+        return service.getBuyerWithOrdersById(id);
     }
 
     @PostMapping

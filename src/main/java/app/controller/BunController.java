@@ -38,7 +38,7 @@ public class BunController {
             @RequestHeader(value = "X-Admin-Token", required = false) String adminToken,
             @Valid @RequestBody BunRequest request) {
         service.checkAdminAccess(adminToken);
-        Bun created = service.createBun(request.getPrice());
+        Bun created = service.createBun(request.getPrice(), request.getName());
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
@@ -48,7 +48,7 @@ public class BunController {
             @RequestHeader(value = "X-Admin-Token", required = false) String adminToken,
             @Valid @RequestBody BunRequest request) {
         service.checkAdminAccess(adminToken);
-        return service.updateBunPrice(id, request.getPrice());
+        return service.updateBun(id, request.getPrice(), request.getName());
     }
 
     @PutMapping
@@ -60,7 +60,7 @@ public class BunController {
             throw new IllegalArgumentException("Укажите ID булочки в пути (/buns/{id})");
         }
         service.checkAdminAccess(adminToken);
-        return service.updateBunPrice(id, request.getPrice());
+        return service.updateBun(id, request.getPrice(), request.getName());
     }
 
     @DeleteMapping("/{id}")

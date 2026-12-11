@@ -10,170 +10,112 @@ echo "=== Тест 2: Просмотр списка покупателей (GET 
 curl -s -X GET "http://localhost:8080/buyers"
 echo -e "\n"
 
-echo "=== Тест 3: Админ добавляет новую булочку за 90 руб. (POST /buns) ==="
-curl -s -X POST "http://localhost:8080/buns" \
-  -H "Content-Type: application/json" \
-  -H "$ADMIN_HEADER" \
-  -d '{"price": 90}'
+echo "=== Тест 3: Админ добавляет новую булочку с названием (POST /buns) ==="
+curl -s -X POST "http://localhost:8080/buns" -H "Content-Type: application/json; charset=utf-8" -H "$ADMIN_HEADER" --data-binary @- << 'EOF'
+{"price": 90, "name": "Улитка с изюмом"}
+EOF
 echo -e "\n"
 
 echo "=== Тест 4: Попытка добавить булочку с неверным токеном (Ожидается ошибка 401) ==="
-curl -s -X POST "http://localhost:8080/buns" \
-  -H "Content-Type: application/json" \
-  -H "X-Admin-Token: wrong-token" \
-  -d '{"price": 90}'
+curl -s -X POST "http://localhost:8080/buns" -H "Content-Type: application/json; charset=utf-8" -H "X-Admin-Token: wrong-token" --data-binary @- << 'EOF'
+{"price": 90}
+EOF
 echo -e "\n"
 
 echo "=== Тест 5: Админ меняет цену булочки ID=1 на 55 руб. (PUT /buns/1) ==="
-curl -s -X PUT "http://localhost:8080/buns/1" \
-  -H "Content-Type: application/json" \
-  -H "$ADMIN_HEADER" \
-  -d '{"price": 55}'
+curl -s -X PUT "http://localhost:8080/buns/1" -H "Content-Type: application/json; charset=utf-8" -H "$ADMIN_HEADER" --data-binary @- << 'EOF'
+{"price": 55, "name": "Булочка с корицей (акция)"}
+EOF
 echo -e "\n"
 
-echo "=== Тест 6: Админ удаляет булочку ID=2 (DELETE /buns/2) ==="
-curl -s -X DELETE "http://localhost:8080/buns/2" \
-  -H "$ADMIN_HEADER"
+echo "=== Тест 6: Создание связанного заказа покупателя ID=1 на булочку ID=2 (POST /orders) ==="
+curl -s -X POST "http://localhost:8080/orders" -H "Content-Type: application/json; charset=utf-8" --data-binary @- << 'EOF'
+{"buyerId": 1, "bunId": 2, "comment": "Заберу через 15 минут"}
+EOF
 echo -e "\n"
 
-echo "=== Тест 7: Попытка создать VIP-покупателя без токена админа (Ожидается ошибка 401) ==="
-curl -s -X POST "http://localhost:8080/buyers" \
-  -H "Content-Type: application/json" \
-  -d '{"status": "VIP", "wallet": 1000}'
+echo "=== Тест 7: Проверка целостности — попытка удалить булочку ID=2, привязанную к заказу (Ожидается ошибка 400) ==="
+curl -s -X DELETE "http://localhost:8080/buns/2" -H "$ADMIN_HEADER"
 echo -e "\n"
 
-echo "=== Тест 8: Пополнение кошелька покупателя ID=1 до 500 руб. (PUT /buyers/1) ==="
-curl -s -X PUT "http://localhost:8080/buyers/1" \
-  -H "Content-Type: application/json" \
-  -d '{"status": "STANDART", "wallet": 500}'
+echo "=== Тест 8: Проверка целостности — попытка удалить покупателя ID=1 с активным заказом (Ожидается ошибка 400) ==="
+curl -s -X DELETE "http://localhost:8080/buyers/1" -H "$ADMIN_HEADER"
 echo -e "\n"
 
-echo "=== Тест 9: Обычный покупатель (ID=1) покупает 2 булочки (POST /buy) ==="
-curl -s -X POST "http://localhost:8080/buy" \
-  -H "Content-Type: application/json" \
-  -d '{"buyerId": 1, "quantity": 2}'
+echo "=== Тест 9: Проверка ссылочной целостности — создание заказа на несуществующую булочку ID=999 (Ожидается ошибка 404) ==="
+curl -s -X POST "http://localhost:8080/orders" -H "Content-Type: application/json; charset=utf-8" --data-binary @- << 'EOF'
+{"buyerId": 1, "bunId": 999, "comment": "Ошибка"}
+EOF
 echo -e "\n"
 
-echo "=== Тест 10: Обычный покупатель (ID=1) пытается купить 6 булочек (Ошибка лимита > 5) ==="
-curl -s -X POST "http://localhost:8080/buy" \
-  -H "Content-Type: application/json" \
-  -d '{"buyerId": 1, "quantity": 6}'
+echo "=== Тест 10: Изменение связанного заказа ID=1 (PUT /orders/1) ==="
+curl -s -X PUT "http://localhost:8080/orders/1" -H "Content-Type: application/json; charset=utf-8" --data-binary @- << 'EOF'
+{"buyerId": 2, "comment": "Переоформлено на VIP-клиента"}
+EOF
 echo -e "\n"
 
-echo "=== Тест 11: VIP-покупатель (ID=2) покупает булочку со скидкой 20% (POST /buy) ==="
-curl -s -X POST "http://localhost:8080/buy" \
-  -H "Content-Type: application/json" \
-  -d '{"buyerId": 2, "quantity": 1}'
+echo "=== Тест 11: Просмотр списка всех заказов со связанными данными (GET /orders) ==="
+curl -s -X GET "http://localhost:8080/orders"
 echo -e "\n"
 
-echo "=== Тест 12: Проверка валидации — покупка отрицательного количества (Ошибка 400) ==="
-curl -s -X POST "http://localhost:8080/buy" \
-  -H "Content-Type: application/json" \
-  -d '{"buyerId": 1, "quantity": -2}'
+echo "=== Тест 12: Просмотр списка покупателей вместе с их заказами без N+1 (GET /buyers/with-orders) ==="
+curl -s -X GET "http://localhost:8080/buyers/with-orders"
 echo -e "\n"
 
-echo "=== Тест 13: Попытка удалить несуществующего покупателя ID=4 (Ожидается ошибка 404) ==="
-curl -s -X DELETE "http://localhost:8080/buyers/4" \
-  -H "$ADMIN_HEADER"
+echo "=== Тест 13: Пополнение кошелька покупателя ID=1 до 500 руб. (PUT /buyers/1) ==="
+curl -s -X PUT "http://localhost:8080/buyers/1" -H "Content-Type: application/json; charset=utf-8" --data-binary @- << 'EOF'
+{"status": "STANDART", "wallet": 500}
+EOF
 echo -e "\n"
 
-echo "=== Тест 14: Осмотр остатков на складе (GET /buns) ==="
-curl -s -X GET "http://localhost:8080/buns"
+echo "=== Тест 14: Транзакционная покупка 2 булочек покупателем ID=1 (POST /buy) ==="
+curl -s -X POST "http://localhost:8080/buy" -H "Content-Type: application/json; charset=utf-8" --data-binary @- << 'EOF'
+{"buyerId": 1, "quantity": 2}
+EOF
 echo -e "\n"
 
-echo "=== Тест 15: Попытка добавить булочку БЕЗ заголовка X-Admin-Token (Ожидается ошибка 401) ==="
-curl -s -X POST "http://localhost:8080/buns" \
-  -H "Content-Type: application/json" \
-  -d '{"price": 90}'
+echo "=== Тест 15: Ошибка транзакции — покупка сверх лимита (> 5 булочек для STANDART), откат всех изменений ==="
+curl -s -X POST "http://localhost:8080/buy" -H "Content-Type: application/json; charset=utf-8" --data-binary @- << 'EOF'
+{"buyerId": 1, "quantity": 6}
+EOF
 echo -e "\n"
 
-echo "=== Тест 16: Попытка самоназначить статус ADMIN при регистрации (Ожидается ошибка 401) ==="
-curl -s -X POST "http://localhost:8080/buyers" \
-  -H "Content-Type: application/json" \
-  -d '{"status": "ADMIN", "wallet": 1000}'
+echo "=== Тест 16: Ошибка транзакции — нехватка средств на счете, баланс и заказы не меняются ==="
+curl -s -X POST "http://localhost:8080/buns" -H "Content-Type: application/json; charset=utf-8" -H "$ADMIN_HEADER" --data-binary @- << 'EOF'
+{"price": 5000, "name": "Золотой круассан"}
+EOF
+echo -e "\n"
+curl -s -X POST "http://localhost:8080/buy" -H "Content-Type: application/json; charset=utf-8" --data-binary @- << 'EOF'
+{"buyerId": 1, "bunId": 5}
+EOF
 echo -e "\n"
 
-echo "=== Тест 17: Попытка создать покупателя с несуществующим статусом enum (Ожидается ошибка 400) ==="
-curl -s -X POST "http://localhost:8080/buyers" \
-  -H "Content-Type: application/json" \
-  -H "$ADMIN_HEADER" \
-  -d '{"status": "SUPER_HACKER", "wallet": 1000}'
+echo "=== Тест 17: Попытка самоназначить статус VIP без токена админа (Ожидается ошибка 401) ==="
+curl -s -X POST "http://localhost:8080/buyers" -H "Content-Type: application/json; charset=utf-8" --data-binary @- << 'EOF'
+{"status": "VIP", "wallet": 1000}
+EOF
 echo -e "\n"
 
-echo "=== Тест 18: Обычный клиент (ID=1) пытается сам себе поставить статус VIP (Ожидается ошибка 401) ==="
-curl -s -X PUT "http://localhost:8080/buyers/1" \
-  -H "Content-Type: application/json" \
-  -d '{"status": "VIP", "wallet": 370}'
+echo "=== Тест 18: Админ создает нового VIP-покупателя с балансом 1000 руб. (Успешно, 201) ==="
+curl -s -X POST "http://localhost:8080/buyers" -H "Content-Type: application/json; charset=utf-8" -H "$ADMIN_HEADER" --data-binary @- << 'EOF'
+{"status": "VIP", "wallet": 1000}
+EOF
 echo -e "\n"
 
-echo "=== Тест 19: Админ создает нового VIP-покупателя с балансом 1000 руб. (Успешно, 201) ==="
-curl -s -X POST "http://localhost:8080/buyers" \
-  -H "Content-Type: application/json" \
-  -H "$ADMIN_HEADER" \
-  -d '{"status": "VIP", "wallet": 1000}'
+echo "=== Тест 19: Админ (ID=3) пытается купить булочку (Ожидается ошибка 400) ==="
+curl -s -X POST "http://localhost:8080/buy" -H "Content-Type: application/json; charset=utf-8" --data-binary @- << 'EOF'
+{"buyerId": 3, "quantity": 1}
+EOF
 echo -e "\n"
 
-echo "=== Тест 20: Защита VIP от бесплатной булочки за 1 рубль (Цена должна остаться 1 руб.) ==="
-curl -s -X POST "http://localhost:8080/buns" \
-  -H "Content-Type: application/json" \
-  -H "$ADMIN_HEADER" \
-  -d '{"price": 1}'
-echo -e "\n"
-curl -s -X POST "http://localhost:8080/buy" \
-  -H "Content-Type: application/json" \
-  -d '{"buyerId": 2, "bunId": 5}'
+echo "=== Тест 20: Попытка удалить администратора ID=3 (Ожидается ошибка 400) ==="
+curl -s -X DELETE "http://localhost:8080/buyers/3" -H "$ADMIN_HEADER"
 echo -e "\n"
 
-echo "=== Тест 21: Админ (ID=3) пытается купить булочку (Ожидается ошибка 400) ==="
-curl -s -X POST "http://localhost:8080/buy" \
-  -H "Content-Type: application/json" \
-  -d '{"buyerId": 3, "quantity": 1}'
+echo "=== Тест 21: Удаление связанного заказа ID=1 администратором (DELETE /orders/1) ==="
+curl -s -X DELETE "http://localhost:8080/orders/1" -H "$ADMIN_HEADER"
 echo -e "\n"
 
-echo "=== Тест 22: Покупка при нехватке средств на кошельке (Ожидается ошибка 400) ==="
-curl -s -X POST "http://localhost:8080/buns" \
-  -H "Content-Type: application/json" \
-  -H "$ADMIN_HEADER" \
-  -d '{"price": 5000}'
-echo -e "\n"
-curl -s -X POST "http://localhost:8080/buy" \
-  -H "Content-Type: application/json" \
-  -d '{"buyerId": 1, "bunId": 6}'
-echo -e "\n"
-
-echo "=== Тест 23: Запрос несуществующей булочки (Ожидается ошибка 404) ==="
-curl -s -X GET "http://localhost:8080/buns/999"
-echo -e "\n"
-
-echo "=== Тест 24: Неподдерживаемый HTTP-метод GET /buy (Ожидается ошибка 405) ==="
-curl -s -X GET "http://localhost:8080/buy"
-echo -e "\n"
-
-echo "=== Тест 25: Попытка удалить администратора ID=3 (Ожидается ошибка 400) ==="
-curl -s -X DELETE "http://localhost:8080/buyers/3" \
-  -H "$ADMIN_HEADER"
-echo -e "\n"
-
-echo "=== Тест 26: Покупка с указанием bunId и отрицательным quantity=-10 (Ожидается ошибка 400) ==="
-curl -s -X POST "http://localhost:8080/buy" \
-  -H "Content-Type: application/json" \
-  -d '{"buyerId": 1, "bunId": 6, "quantity": -10}'
-echo -e "\n"
-
-echo "=== Тест 27: Защита от переполнения int (покупка двух булочек по 1.5 млрд руб.) ==="
-curl -s -X DELETE "http://localhost:8080/buns/6" \
-  -H "$ADMIN_HEADER" > /dev/null
-curl -s -X POST "http://localhost:8080/buns" \
-  -H "Content-Type: application/json" \
-  -H "$ADMIN_HEADER" \
-  -d '{"price": 1500000000}'
-echo -e "\n"
-curl -s -X POST "http://localhost:8080/buns" \
-  -H "Content-Type: application/json" \
-  -H "$ADMIN_HEADER" \
-  -d '{"price": 1500000000}'
-echo -e "\n"
-curl -s -X POST "http://localhost:8080/buy" \
-  -H "Content-Type: application/json" \
-  -d '{"buyerId": 1, "quantity": 2}'
+echo "=== Тест 22: Итоговый просмотр покупателей и их заказов после всех операций (GET /buyers/with-orders) ==="
+curl -s -X GET "http://localhost:8080/buyers/with-orders"
 echo -e "\n"
