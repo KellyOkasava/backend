@@ -195,6 +195,9 @@ public class BakeryService {
             throw new IllegalArgumentException("Администратор не может оформлять заказы!");
         }
         Bun bun = getBunById(bunId);
+        if (orderRepository.existsByBunId(bunId)) {
+            throw new IllegalArgumentException("Булочка с ID " + bunId + " уже зарезервирована в другом заказе");
+        }
 
         int priceToPay = calculateDiscountedPrice(bun.getPrice(), buyer.getStatus());
         if (buyer.getWallet() < priceToPay) {
@@ -221,19 +224,50 @@ public class BakeryService {
         Order order = orderRepository.findByIdWithDetails(id)
                 .orElseThrow(() -> new NoSuchElementException("Заказ с ID " + id + " не найден"));
 
-        if (newBuyerId != null) {
-            Buyer newBuyer = getBuyerById(newBuyerId);
-            if (newBuyer.getStatus() == BuyerStatus.ADMIN) {
+        Buyer oldBuyer = order.getBuyer();
+        Buyer targetBuyer = oldBuyer;
+        if (newBuyerId != null && !Objects.equals(newBuyerId, oldBuyer.getId())) {
+            targetBuyer = getBuyerById(newBuyerId);
+            if (targetBuyer.getStatus() == BuyerStatus.ADMIN) {
                 throw new IllegalArgumentException("Администратор не может быть владельцем заказа!");
             }
-            order.setBuyer(newBuyer);
         }
 
-        if (newBunId != null) {
-            Bun newBun = getBunById(newBunId);
-            order.setBun(newBun);
-            order.setBunPriceSnapshot(newBun.getPrice());
+        Bun oldBun = order.getBun();
+        Bun targetBun = oldBun;
+        if (newBunId != null && (oldBun == null || !Objects.equals(newBunId, oldBun.getId()))) {
+            targetBun = getBunById(newBunId);
+            if (orderRepository.existsByBunId(newBunId)) {
+                throw new IllegalArgumentException("Булочка с ID " + newBunId + " уже зарезервирована в другом заказе");
+            }
         }
+
+        int newPriceSnapshot = (targetBun != null) ? targetBun.getPrice() : order.getBunPriceSnapshot();
+        int newTotalPaid = calculateDiscountedPrice(newPriceSnapshot, targetBuyer.getStatus());
+        int oldTotalPaid = order.getTotalPaid();
+
+        if (Objects.equals(targetBuyer.getId(), oldBuyer.getId())) {
+            int diff = newTotalPaid - oldTotalPaid;
+            if (diff > 0 && oldBuyer.getWallet() < diff) {
+                throw new IllegalArgumentException("Недостаточно средств для изменения заказа! Нужно доплатить: " + diff + ", на счете: " + oldBuyer.getWallet());
+            }
+            oldBuyer.setWallet(oldBuyer.getWallet() - diff);
+            buyerRepository.save(oldBuyer);
+        } else {
+            if (targetBuyer.getWallet() < newTotalPaid) {
+                throw new IllegalArgumentException("Недостаточно средств у нового покупателя! Нужно: " + newTotalPaid + ", на счете: " + targetBuyer.getWallet());
+            }
+            oldBuyer.setWallet(oldBuyer.getWallet() + oldTotalPaid);
+            targetBuyer.setWallet(targetBuyer.getWallet() - newTotalPaid);
+            targetBuyer.setWallet(targetBuyer.getWallet() - newTotalPaid);
+            buyerRepository.save(oldBuyer);
+            buyerRepository.save(targetBuyer);
+        }
+
+        order.setBuyer(targetBuyer);
+        order.setBun(targetBun);
+        order.setBunPriceSnapshot(newPriceSnapshot);
+        order.setTotalPaid(newTotalPaid);
 
         if (newComment != null && !newComment.isBlank()) {
             order.setComment(newComment);
@@ -281,7 +315,7 @@ public class BakeryService {
                     .filter(b -> !reservedBunIds.contains(b.getId()))
                     .toList();
             if (availableBuns.size() < count) {
-                throw new IllegalArgumentException("На складе недостаточно булочек! Осталось: " + availableBuns.size());
+                throw new IllegalArgumentException("На складе недостаточно свободных булочек! Доступно: " + availableBuns.size());
             }
             for (int i = 0; i < count; i++) {
                 bunsToBuy.add(availableBuns.get(i));
@@ -317,7 +351,7 @@ public class BakeryService {
             if (i == bunsToBuy.size() - 1) {
                 itemPaid = remainingToDistribute;
             } else {
-                itemPaid = calculateDiscountedPrice(b.getPrice(), buyer.getStatus());
+                itemPaid = (int) (((long) b.getPrice() * finalPrice) / rawTotalPrice);
                 remainingToDistribute -= itemPaid;
             }
 
@@ -326,7 +360,7 @@ public class BakeryService {
                     buyer,
                     null,
                     b.getPrice(),
-                    Math.max(1, itemPaid),
+                    itemPaid,
                     "Прямая покупка: " + b.getName()
             );
             Order savedOrder = orderRepository.save(order);
