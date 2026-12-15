@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: bakery-postgres
+    environment:
+      POSTGRES_DB: bakery
+      POSTGRES_USER: bakery_user
+      POSTGRES_PASSWORD: bakery_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - bakery_pgdata:/var/lib/postgresql
+      - ./docker/init-test-db.sql:/docker-entrypoint-initdb.d/init-test-db.sql
+
+volumes:
+  bakery_pgdata:
