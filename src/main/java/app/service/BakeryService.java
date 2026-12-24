@@ -101,6 +101,16 @@ public class BakeryService {
     }
 
     @Transactional(readOnly = true)
+    public List<Buyer> getBuyersByStatus(BuyerStatus status) {
+        if (status == null) {
+            return getAllBuyers();
+        }
+        return buyerRepository.findAllByOrderByIdAsc().stream()
+                .filter(b -> b.getStatus() == status)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
     public List<BuyerWithOrdersResponse> getAllBuyersWithOrders() {
         return buyerRepository.findAllWithOrders().stream()
                 .map(this::toBuyerWithOrdersResponse)
@@ -110,6 +120,11 @@ public class BakeryService {
     @Transactional(readOnly = true)
     public Buyer getBuyerById(int id) {
         return buyerRepository.findById(id)
+                .orElseThrow(() -> new NoSuchElementException("Покупатель с ID " + id + " не найден"));
+    }
+
+    private Buyer getBuyerByIdForUpdate(int id) {
+        return buyerRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new NoSuchElementException("Покупатель с ID " + id + " не найден"));
     }
 
@@ -145,7 +160,7 @@ public class BakeryService {
 
     @Transactional
     public Buyer updateBuyer(int id, BuyerStatus newStatus, Integer newWallet, String adminToken) {
-        Buyer buyer = getBuyerById(id);
+        Buyer buyer = getBuyerByIdForUpdate(id);
         if (newStatus != null) {
             if (newStatus != buyer.getStatus()) {
                 checkAdminAccess(adminToken);
@@ -153,6 +168,7 @@ public class BakeryService {
             buyer.setStatus(newStatus);
         }
         if (newWallet != null) {
+            checkAdminAccess(adminToken);
             if (newWallet < 0) {
                 throw new IllegalArgumentException("Баланс не может быть отрицательным");
             }
@@ -190,7 +206,7 @@ public class BakeryService {
 
     @Transactional
     public OrderResponse createOrder(int buyerId, int bunId, String comment) {
-        Buyer buyer = getBuyerById(buyerId);
+        Buyer buyer = getBuyerByIdForUpdate(buyerId);
         if (buyer.getStatus() == BuyerStatus.ADMIN) {
             throw new IllegalArgumentException("Администратор не может оформлять заказы!");
         }
@@ -224,50 +240,65 @@ public class BakeryService {
         Order order = orderRepository.findByIdWithDetails(id)
                 .orElseThrow(() -> new NoSuchElementException("Заказ с ID " + id + " не найден"));
 
-        Buyer oldBuyer = order.getBuyer();
-        Buyer targetBuyer = oldBuyer;
-        if (newBuyerId != null && !Objects.equals(newBuyerId, oldBuyer.getId())) {
-            targetBuyer = getBuyerById(newBuyerId);
-            if (targetBuyer.getStatus() == BuyerStatus.ADMIN) {
-                throw new IllegalArgumentException("Администратор не может быть владельцем заказа!");
-            }
-        }
+        int oldBuyerId = order.getBuyer().getId();
+        boolean buyerChanged = newBuyerId != null && !Objects.equals(newBuyerId, oldBuyerId);
 
         Bun oldBun = order.getBun();
-        Bun targetBun = oldBun;
-        if (newBunId != null && (oldBun == null || !Objects.equals(newBunId, oldBun.getId()))) {
-            targetBun = getBunById(newBunId);
-            if (orderRepository.existsByBunId(newBunId)) {
-                throw new IllegalArgumentException("Булочка с ID " + newBunId + " уже зарезервирована в другом заказе");
+        boolean bunChanged = newBunId != null && (oldBun == null || !Objects.equals(newBunId, oldBun.getId()));
+
+        if (buyerChanged || bunChanged) {
+            Buyer oldBuyer;
+            Buyer targetBuyer;
+            if (buyerChanged) {
+                if (oldBuyerId < newBuyerId) {
+                    oldBuyer = getBuyerByIdForUpdate(oldBuyerId);
+                    targetBuyer = getBuyerByIdForUpdate(newBuyerId);
+                } else {
+                    targetBuyer = getBuyerByIdForUpdate(newBuyerId);
+                    oldBuyer = getBuyerByIdForUpdate(oldBuyerId);
+                }
+                if (targetBuyer.getStatus() == BuyerStatus.ADMIN) {
+                    throw new IllegalArgumentException("Администратор не может быть владельцем заказа!");
+                }
+            } else {
+                oldBuyer = getBuyerByIdForUpdate(oldBuyerId);
+                targetBuyer = oldBuyer;
             }
+
+            Bun targetBun = oldBun;
+            if (bunChanged) {
+                targetBun = getBunById(newBunId);
+                if (orderRepository.existsByBunId(newBunId)) {
+                    throw new IllegalArgumentException("Булочка с ID " + newBunId + " уже зарезервирована в другом заказе");
+                }
+            }
+
+            int newPriceSnapshot = bunChanged ? targetBun.getPrice() : order.getBunPriceSnapshot();
+            int newTotalPaid = calculateDiscountedPrice(newPriceSnapshot, targetBuyer.getStatus());
+            int oldTotalPaid = order.getTotalPaid();
+
+            if (!buyerChanged) {
+                int diff = newTotalPaid - oldTotalPaid;
+                if (diff > 0 && oldBuyer.getWallet() < diff) {
+                    throw new IllegalArgumentException("Недостаточно средств для изменения заказа! Нужно доплатить: " + diff + ", на счете: " + oldBuyer.getWallet());
+                }
+                oldBuyer.setWallet(oldBuyer.getWallet() - diff);
+                buyerRepository.save(oldBuyer);
+            } else {
+                if (targetBuyer.getWallet() < newTotalPaid) {
+                    throw new IllegalArgumentException("Недостаточно средств у нового покупателя! Нужно: " + newTotalPaid + ", на счете: " + targetBuyer.getWallet());
+                }
+                oldBuyer.setWallet(oldBuyer.getWallet() + oldTotalPaid);
+                targetBuyer.setWallet(targetBuyer.getWallet() - newTotalPaid);
+                buyerRepository.save(oldBuyer);
+                buyerRepository.save(targetBuyer);
+            }
+
+            order.setBuyer(targetBuyer);
+            order.setBun(targetBun);
+            order.setBunPriceSnapshot(newPriceSnapshot);
+            order.setTotalPaid(newTotalPaid);
         }
-
-        int newPriceSnapshot = (targetBun != null) ? targetBun.getPrice() : order.getBunPriceSnapshot();
-        int newTotalPaid = calculateDiscountedPrice(newPriceSnapshot, targetBuyer.getStatus());
-        int oldTotalPaid = order.getTotalPaid();
-
-        if (Objects.equals(targetBuyer.getId(), oldBuyer.getId())) {
-            int diff = newTotalPaid - oldTotalPaid;
-            if (diff > 0 && oldBuyer.getWallet() < diff) {
-                throw new IllegalArgumentException("Недостаточно средств для изменения заказа! Нужно доплатить: " + diff + ", на счете: " + oldBuyer.getWallet());
-            }
-            oldBuyer.setWallet(oldBuyer.getWallet() - diff);
-            buyerRepository.save(oldBuyer);
-        } else {
-            if (targetBuyer.getWallet() < newTotalPaid) {
-                throw new IllegalArgumentException("Недостаточно средств у нового покупателя! Нужно: " + newTotalPaid + ", на счете: " + targetBuyer.getWallet());
-            }
-            oldBuyer.setWallet(oldBuyer.getWallet() + oldTotalPaid);
-            targetBuyer.setWallet(targetBuyer.getWallet() - newTotalPaid);
-            targetBuyer.setWallet(targetBuyer.getWallet() - newTotalPaid);
-            buyerRepository.save(oldBuyer);
-            buyerRepository.save(targetBuyer);
-        }
-
-        order.setBuyer(targetBuyer);
-        order.setBun(targetBun);
-        order.setBunPriceSnapshot(newPriceSnapshot);
-        order.setTotalPaid(newTotalPaid);
 
         if (newComment != null && !newComment.isBlank()) {
             order.setComment(newComment);
@@ -291,7 +322,7 @@ public class BakeryService {
             throw new IllegalArgumentException("Количество булочек должно быть больше 0");
         }
 
-        Buyer buyer = getBuyerById(buyerId);
+        Buyer buyer = getBuyerByIdForUpdate(buyerId);
 
         if (buyer.getStatus() == BuyerStatus.ADMIN) {
             throw new IllegalArgumentException("Администратор не может покупать булочки!");

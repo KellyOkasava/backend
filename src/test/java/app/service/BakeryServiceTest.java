@@ -68,7 +68,7 @@ class BakeryServiceTest {
                 buyersStore.put(b.getId(), b);
                 yield b;
             }
-            case "findById" -> Optional.ofNullable(buyersStore.get((Integer) args[0]));
+            case "findById", "findByIdForUpdate" -> Optional.ofNullable(buyersStore.get((Integer) args[0]));
             case "findAllByOrderByIdAsc", "findAllWithOrders" -> new ArrayList<>(buyersStore.values());
             case "delete" -> {
                 buyersStore.remove(((Buyer) args[0]).getId());
@@ -220,7 +220,7 @@ class BakeryServiceTest {
     }
 
     @Nested
-    @DisplayName("CRUD покупателей и защита статусов")
+    @DisplayName("CRUD покупателей, фильтрация и защита статусов")
     class BuyerOperationsTests {
 
         @Test
@@ -233,6 +233,18 @@ class BakeryServiceTest {
         }
 
         @Test
+        @DisplayName("Фильтрация списка покупателей по статусу возвращает только целевую группу")
+        void shouldFilterBuyersByStatus() {
+            List<Buyer> vips = service.getBuyersByStatus(BuyerStatus.VIP);
+            assertEquals(1, vips.size());
+            assertEquals(BuyerStatus.VIP, vips.get(0).getStatus());
+
+            List<Buyer> admins = service.getBuyersByStatus(BuyerStatus.ADMIN);
+            assertEquals(1, admins.size());
+            assertEquals(BuyerStatus.ADMIN, admins.get(0).getStatus());
+        }
+
+        @Test
         @DisplayName("Запрет создания VIP или ADMIN без токена администратора")
         void shouldForbidSelfAssigningPrivilegedStatuses() {
             assertThrows(SecurityException.class, () -> service.createBuyer(BuyerStatus.ADMIN, 100, null));
@@ -241,15 +253,16 @@ class BakeryServiceTest {
             Buyer vip = service.createBuyer(BuyerStatus.VIP, 500, ADMIN_TOKEN);
             assertEquals(BuyerStatus.VIP, vip.getStatus());
         }
-        @Test
-        @DisplayName("Пополнение баланса доступно без токена, а смена статуса требует токен админа")
-        void shouldUpdateBuyerFieldsWithProperAccessControl() {
 
-            Buyer updatedWalletOnly = service.updateBuyer(1, null, 400, null);
+        @Test
+        @DisplayName("Изменение баланса и статуса покупателя требует валидный токен администратора")
+        void shouldUpdateBuyerFieldsWithProperAccessControl() {
+            assertThrows(SecurityException.class, () -> service.updateBuyer(1, null, 400, null));
+            assertThrows(SecurityException.class, () -> service.updateBuyer(1, BuyerStatus.VIP, 400, null));
+
+            Buyer updatedWalletOnly = service.updateBuyer(1, null, 400, ADMIN_TOKEN);
             assertEquals(BuyerStatus.STANDART, updatedWalletOnly.getStatus());
             assertEquals(400, updatedWalletOnly.getWallet());
-
-            assertThrows(SecurityException.class, () -> service.updateBuyer(1, BuyerStatus.VIP, 400, null));
 
             Buyer promoted = service.updateBuyer(1, BuyerStatus.VIP, 350, ADMIN_TOKEN);
             assertEquals(BuyerStatus.VIP, promoted.getStatus());
@@ -275,7 +288,7 @@ class BakeryServiceTest {
     class OrderOperationsTests {
 
         @Test
-        @DisplayName("Создание и изменение заказа корректно связывает покупателя и булочку")
+        @DisplayName("Создание, перенос заказа между покупателями и изменение комментария корректно учитывают балансы")
         void shouldCreateAndUpdateOrder() {
             OrderResponse created = service.createOrder(1, 3, "К утреннему кофе");
 
@@ -287,7 +300,16 @@ class BakeryServiceTest {
             OrderResponse updated = service.updateOrder(created.id(), 2, 1, "Передано VIP клиенту");
             assertEquals(2, updated.buyerId());
             assertEquals(1, updated.bunId());
+            assertEquals(54, updated.totalPaid());
             assertEquals("Передано VIP клиенту", updated.comment());
+            assertEquals(200, service.getBuyerById(1).getWallet());
+            assertEquals(446, service.getBuyerById(2).getWallet());
+
+            service.updateBunPrice(1, 150);
+            OrderResponse commentOnly = service.updateOrder(created.id(), null, null, "Обновленный комментарий");
+            assertEquals("Обновленный комментарий", commentOnly.comment());
+            assertEquals(54, commentOnly.totalPaid());
+            assertEquals(446, service.getBuyerById(2).getWallet());
         }
 
         @Test
@@ -356,7 +378,7 @@ class BakeryServiceTest {
         void shouldAllowStandartBuyerToBuyExactlyFiveBuns() {
             service.createBun(10);
             service.createBun(10);
-            service.updateBuyer(1, null, 1000, null);
+            service.updateBuyer(1, null, 1000, ADMIN_TOKEN);
 
             PurchaseResponse response = service.buyBuns(1, null, 5);
 
@@ -367,7 +389,7 @@ class BakeryServiceTest {
         @Test
         @DisplayName("Граничный случай: покупка на весь остаток кошелька")
         void shouldAllowPurchaseWhenWalletEqualsTotalPrice() {
-            service.updateBuyer(1, null, 75, null);
+            service.updateBuyer(1, null, 75, ADMIN_TOKEN);
 
             PurchaseResponse response = service.buyBuns(1, 3, null);
 
@@ -386,7 +408,7 @@ class BakeryServiceTest {
         @DisplayName("Ошибка: STANDART не может купить больше 5 булочек за раз")
         void shouldForbidStandartFromBuyingMoreThanFiveBuns() {
             java.util.stream.IntStream.range(0, 5).forEach(i -> service.createBun(10));
-            service.updateBuyer(1, null, 1000, null);
+            service.updateBuyer(1, null, 1000, ADMIN_TOKEN);
 
             assertThrows(IllegalArgumentException.class, () -> service.buyBuns(1, null, 6));
             assertEquals(8, service.getAllBunsInfo().get("stockCount"));
@@ -427,7 +449,7 @@ class BakeryServiceTest {
         @Test
         @DisplayName("Ошибка: недостаточно средств на счете")
         void shouldFailWhenInsufficientFundsAndKeepStateIntact() {
-            service.updateBuyer(1, null, 50, null);
+            service.updateBuyer(1, null, 50, ADMIN_TOKEN);
 
             assertThrows(IllegalArgumentException.class, () -> service.buyBuns(1, 1, null));
             assertEquals(50, service.getBuyerById(1).getWallet());

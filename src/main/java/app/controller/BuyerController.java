@@ -4,6 +4,7 @@ import app.dto.BuyerCreateRequest;
 import app.dto.BuyerUpdateRequest;
 import app.dto.BuyerWithOrdersResponse;
 import app.model.Buyer;
+import app.model.BuyerStatus;
 import app.service.BakeryService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -23,11 +24,16 @@ public class BuyerController {
     }
 
     @GetMapping
-    public Object getBuyers(@RequestParam(required = false) Integer id) {
-        if (id == null) {
-            return service.getAllBuyers();
+    public Object getBuyers(
+            @RequestParam(required = false) Integer id,
+            @RequestParam(required = false) BuyerStatus status) {
+        if (id != null) {
+            return service.getBuyerById(id);
         }
-        return service.getBuyerById(id);
+        if (status != null) {
+            return service.getBuyersByStatus(status);
+        }
+        return service.getAllBuyers();
     }
 
     @GetMapping("/with-orders")

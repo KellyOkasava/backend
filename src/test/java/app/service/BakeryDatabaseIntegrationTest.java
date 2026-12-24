@@ -13,27 +13,35 @@ import jakarta.persistence.EntityManagerFactory;
 import org.flywaydb.core.Flyway;
 import org.hibernate.SessionFactory;
 import org.hibernate.stat.Statistics;
-import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
+import javax.sql.DataSource;
 import java.util.List;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest
 @ActiveProfiles("test")
-@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class BakeryDatabaseIntegrationTest {
 
     @Autowired
     private Flyway flyway;
+
+    @Autowired
+    private DataSource dataSource;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @Autowired
     private BakeryService bakeryService;
@@ -53,7 +61,7 @@ class BakeryDatabaseIntegrationTest {
     @Autowired
     private EntityManager entityManager;
 
-    @BeforeAll
+    @BeforeEach
     void resetDatabase() {
         flyway.clean();
         flyway.migrate();
@@ -69,6 +77,83 @@ class BakeryDatabaseIntegrationTest {
         assertEquals(3, buns.size());
         assertEquals("Булочка с корицей", buns.get(0).getName());
         assertEquals(3, buyers.size());
+    }
+
+    @Test
+    @DisplayName("Миграция V3 успешно обновляет БД версии V2 с двумя резервами одной булочки")
+    void shouldMigrateV2WithDuplicateReservationsToV3() {
+        Flyway v2Flyway = Flyway.configure()
+                .dataSource(dataSource)
+                .locations("classpath:db/migration")
+                .target("2")
+                .cleanDisabled(false)
+                .load();
+
+        v2Flyway.clean();
+        v2Flyway.migrate();
+
+        jdbcTemplate.update(
+                "INSERT INTO orders (buyer_id, bun_id, bun_price_snapshot, total_paid, comment) VALUES (1, 1, 67, 67, 'Первый резерв')"
+        );
+        jdbcTemplate.update(
+                "INSERT INTO orders (buyer_id, bun_id, bun_price_snapshot, total_paid, comment) VALUES (2, 1, 67, 54, 'Второй резерв')"
+        );
+
+        assertDoesNotThrow(() -> flyway.migrate());
+
+        Integer activeReservationsForBun1 = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM orders WHERE bun_id = 1",
+                Integer.class
+        );
+        assertEquals(1, activeReservationsForBun1);
+        assertEquals(2L, orderRepository.count());
+    }
+
+    @Test
+    @DisplayName("Две параллельные покупки по 80 при балансе 100: проходит только одна, остаток 20")
+    void shouldPreventConcurrentOverdraft() throws Exception {
+        Buyer buyer = bakeryService.createBuyer(BuyerStatus.STANDART, 100, null);
+        Bun bun1 = bakeryService.createBun(80, "Параллельная 1");
+        Bun bun2 = bakeryService.createBun(80, "Параллельная 2");
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch startLatch = new CountDownLatch(1);
+        AtomicInteger successCount = new AtomicInteger(0);
+        AtomicInteger failureCount = new AtomicInteger(0);
+
+        Callable<Void> task1 = () -> {
+            startLatch.await();
+            try {
+                bakeryService.buyBuns(buyer.getId(), bun1.getId(), null);
+                successCount.incrementAndGet();
+            } catch (IllegalArgumentException e) {
+                failureCount.incrementAndGet();
+            }
+            return null;
+        };
+
+        Callable<Void> task2 = () -> {
+            startLatch.await();
+            try {
+                bakeryService.buyBuns(buyer.getId(), bun2.getId(), null);
+                successCount.incrementAndGet();
+            } catch (IllegalArgumentException e) {
+                failureCount.incrementAndGet();
+            }
+            return null;
+        };
+
+        Future<Void> f1 = executor.submit(task1);
+        Future<Void> f2 = executor.submit(task2);
+        startLatch.countDown();
+
+        f1.get(10, TimeUnit.SECONDS);
+        f2.get(10, TimeUnit.SECONDS);
+        executor.shutdown();
+
+        assertEquals(1, successCount.get());
+        assertEquals(1, failureCount.get());
+        assertEquals(20, bakeryService.getBuyerById(buyer.getId()).getWallet());
     }
 
     @Test
